@@ -193,6 +193,45 @@ jobs:
         name: OpenWrt_bin_${{ steps.compile.outputs.device-name }}_${{ steps.compile.outputs.file-date }}
         path: openwrt/bin
 
+    - name: 打包 kmods
+      if: steps.compile.outputs.compile == 'success' && !cancelled()
+      run: |
+        shopt -s nullglob
+        target_dirs=(openwrt/bin/targets/*/*)
+        if [ "${#target_dirs[@]}" -eq 0 ]; then
+          echo "No firmware target directory found under openwrt/bin/targets/*/*."
+          exit 1
+        fi
+        target_dir="${target_dirs[0]}"
+        subtarget="$(basename "$target_dir")"
+        target="$(basename "$(dirname "$target_dir")")"
+        platform="${target}-${subtarget}"
+
+        version=""
+        if [ -s "${target_dir}/version.buildinfo" ]; then
+          version="$(head -n 1 "${target_dir}/version.buildinfo" | tr -d '\r\n' | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//')"
+        fi
+        if [ -z "$version" ] && [ -x openwrt/scripts/getver.sh ]; then
+          version="$(cd openwrt && ./scripts/getver.sh | tr -d '\r\n' | sed -E 's/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//')"
+        fi
+        if [ -z "$version" ]; then
+          version="${{ steps.compile.outputs.file-date }}"
+        fi
+
+        archive_name="kmods-${platform}-${version}.tar.gz"
+        cd "$target_dir"
+        if [ -d "kmods" ] && [ -n "$(ls -A kmods)" ]; then
+          src_dir="kmods"
+        elif [ -d "packages" ] && [ -n "$(ls -A packages)" ]; then
+          src_dir="packages"
+        else
+          echo "Neither kmods nor packages directory found (or both are empty) in $PWD."
+          exit 1
+        fi
+
+        tar -czf "$archive_name" "$src_dir"
+        echo "Created $PWD/$archive_name from $src_dir ($(stat -c%s "$archive_name") bytes)"
+
     - name: Release firmware
       uses: ./.github/actions/openwrt-release-firmware
       if: steps.compile.outputs.compile == 'success' && !cancelled()
